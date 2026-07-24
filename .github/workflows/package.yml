@@ -1,0 +1,121 @@
+name: CI/CD
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: "Validate & Version"
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Extract version
+        id: version
+        run: |
+          VERSION=$(grep -oP "project\(selectdefaultapplication-Qt6 VERSION \K[0-9.]+" CMakeLists.txt | head -1)
+          echo "version=v$VERSION" >> $GITHUB_OUTPUT
+
+  native-build:
+    name: "Build Native Binary (.tar.gz)"
+    needs: [validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ qt6-base-dev qt6-base-dev-tools libgl1-mesa-dev libxkbcommon-dev
+
+      - name: Configure and Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build --parallel
+
+      - name: Package Binary Tarball
+        run: |
+          VERSION=${{ needs.validate.outputs.version }}
+          mkdir -p dist/sda-qt6-${VERSION}
+          cp build/sda-qt6 dist/sda-qt6-${VERSION}/
+          cp sda-qt6.desktop dist/sda-qt6-${VERSION}/
+          cp sda-qt6.png dist/sda-qt6-${VERSION}/
+          cp README.md LICENSE dist/sda-qt6-${VERSION}/
+          tar -czf sda-qt6-${VERSION}-x86_64.tar.gz -C dist sda-qt6-${VERSION}
+
+      - name: Upload Binary Tarball
+        uses: actions/upload-artifact@v6
+        with:
+          name: binary-tarball
+          path: "*.tar.gz"
+
+  nix:
+    name: "Build Nix Packages"
+    needs: [validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - uses: cachix/cachix-action@v17
+        with:
+          name: sda-qt6
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Flake Check & Nix Build
+        run: |
+          nix flake check
+          nix build .#default --extra-experimental-features "nix-command flakes" --print-build-logs
+
+  release:
+    name: "Create/Update Release"
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: [validate, native-build, nix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download Artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: ./artifacts
+
+      - name: Prepare Release Assets
+        run: |
+          mkdir -p release-assets
+          find ./artifacts -type f -name "*.tar.gz" -exec cp {} release-assets/ \;
+
+      - name: Update Tag and Cleanup Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          echo "Updating tag $TAG to point to the current commit..."
+          git tag -f "$TAG"
+          git push origin "$TAG" --force || true
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Deleting existing release $TAG to avoid body duplication..."
+            gh release delete "$TAG" --yes
+          fi
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.validate.outputs.version }}
+          name: ${{ needs.validate.outputs.version }}
+          files: release-assets/*
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

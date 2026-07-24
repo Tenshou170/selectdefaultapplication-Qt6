@@ -80,28 +80,38 @@ Or add it directly to your **NixOS configuration**:
 **1. Ad-hoc Usage**
 ```bash
 # Run directly without installing
-nix run github:THShafi170/selectdefaultapplication-Qt6
+nix run github:Tenshou170/selectdefaultapplication-Qt6
 ```
 
 **2. Permanent Installation**
 ```bash
-nix profile install github:THShafi170/selectdefaultapplication-Qt6
+nix profile install github:Tenshou170/selectdefaultapplication-Qt6
 ```
 
 **3. Declarative (NixOS / Home Manager)**
 Add to your `flake.nix` inputs:
 ```nix
-inputs.sda-qt6.url = "github:THShafi170/selectdefaultapplication-Qt6";
+inputs.sda-qt6.url = "github:Tenshou170/selectdefaultapplication-Qt6";
 ```
-Then add it to your packages:
+
+Via Home Manager Module:
+```nix
+imports = [ inputs.sda-qt6.homeManagerModules.default ];
+programs.sda-qt6.enable = true;
+```
+
+Or directly via packages:
 ```nix
 environment.systemPackages = [ inputs.sda-qt6.packages.${system}.default ];
 ```
 
-**4. Development Shell**
+**4. Development Shell & Tools**
 ```bash
-nix develop
+nix develop     # Enters dev shell with CMake, Ninja, Clang tools & GDB
+nix flake check # Runs derivation verification check
+nix fmt         # Formats Nix code using nixfmt
 ```
+
 
 #### Using Legacy Nix
 
@@ -115,7 +125,7 @@ Add to your `configuration.nix`:
 ```nix
 { pkgs, ... }:
 let
-  sda-qt6 = import (fetchTarball "https://github.com/THShafi170/selectdefaultapplication-Qt6/archive/master.tar.gz") { inherit pkgs; };
+  sda-qt6 = import (fetchTarball "https://github.com/Tenshou170/selectdefaultapplication-Qt6/archive/master.tar.gz") { inherit pkgs; };
 in {
   environment.systemPackages = [ sda-qt6 ];
 }
@@ -130,7 +140,7 @@ nix-shell
 
 1.  **Clone the repository**:
     ```bash
-    git clone https://github.com/THShafi170/selectdefaultapplication-Qt6.git
+    git clone https://github.com/Tenshou170/selectdefaultapplication-Qt6.git
     cd selectdefaultapplication-Qt6
     ```
 
@@ -171,7 +181,7 @@ Simply **uncheck** any associations you want to preserve.
 ### Command Line Arguments
 
 - `-h`, `--help`: Display help information
-- `-v`, `--version`: Display application version (2.0)
+- `-v`, `--version`: Display application version (2.1)
 - `-V`, `--verbose`: Enable verbose logging (shows XDG parsing, association writes/removals)
 
 **Example**:
@@ -189,7 +199,7 @@ This project uses a clean separation between UI and backend logic:
   - Parses `~/.config/mimeapps.list`, `$XDG_CONFIG_DIRS`, and desktop-specific overrides
   - Discovers `.desktop` files from all XDG application directories
   - Handles `[Default Applications]`, `[Added Associations]`, and `[Removed Associations]` groups
-  - Writes user overrides to `~/.config/mimeapps.list` only (never modifies system files)
+  - Atomic & Batch Writes: Uses `QSaveFile` for atomic writes and single-pass batch updates to `~/.config/mimeapps.list` to prevent config file corruption and minimize disk I/O
 
 - **`SelectDefaultApplication` Class**: Qt widget for the UI
   - Three-panel layout with application list, MIME type list, and current defaults

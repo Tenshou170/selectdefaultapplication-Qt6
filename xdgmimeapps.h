@@ -53,6 +53,13 @@ public:
 	void setDefaults(const QString &appFile, const QSet<QString> &mimeTypes);
 
 	/**
+	 * @brief Set default applications for multiple desktop files in a single atomic pass.
+	 * 
+	 * @param fileToMimes Map of desktop file name to set of MIME types
+	 */
+	void setDefaultsBatch(const QHash<QString, QSet<QString>> &fileToMimes);
+
+	/**
 	 * @brief Remove the default application association for the given MIME types from the user's mimeapps.list.
 	 * 
 	 * @param mimeTypes Set of MIME types to remove associations for

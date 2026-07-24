@@ -27,9 +27,25 @@ target_link_libraries(sda-qt6 PRIVATE
     Qt6::Gui
 )
 
-# Install target
+if(MSVC)
+    target_compile_options(sda-qt6 PRIVATE /W4)
+else()
+    target_compile_options(sda-qt6 PRIVATE -Wall -Wextra)
+endif()
+
+include(GNUInstallDirs)
+
+# Install targets
 install(TARGETS sda-qt6
     BUNDLE DESTINATION .
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(FILES sda-qt6.desktop
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+)
+
+install(FILES sda-qt6.png
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
 )

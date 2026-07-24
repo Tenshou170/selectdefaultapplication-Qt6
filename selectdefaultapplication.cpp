@@ -22,9 +22,6 @@ SelectDefaultApplication::SelectDefaultApplication(QWidget *parent, bool isVerbo
 
 	readCurrentDefaultMimetypes();
 
-	// Now that m_apps is populated, sync human-readable names with XDG defaults
-	readCurrentDefaultMimetypes();
-
 	// Preload icons up front, so it doesn't get sluggish when selecting applications
 	// supporting a lot
 	const QIcon unknownIcon = QIcon::fromTheme("unknown");
@@ -40,7 +37,6 @@ SelectDefaultApplication::SelectDefaultApplication(QWidget *parent, bool isVerbo
 
 	// Set m_mimeTypeIcons[mimetypeName] to an appropriate icon
 	const auto &apps = m_xdgMimeApps.getApps();
-	const auto &appIcons = m_xdgMimeApps.getApplicationIcons();
 	for (const QHash<QString, QString> &application_associations : apps.values()) {
 		for (const QString &mimetypeName : application_associations.keys()) {
 			if (m_mimeTypeIcons.contains(mimetypeName)) {
@@ -396,9 +392,7 @@ void SelectDefaultApplication::setDefault(const QString &appName, QSet<QString> 
 		}
 	}
 
-	for (auto it = fileToMimes.begin(); it != fileToMimes.end(); ++it) {
-		m_xdgMimeApps.setDefaults(it.key(), it.value());
-	}
+	m_xdgMimeApps.setDefaultsBatch(fileToMimes);
 
 	// Refresh everything from disk to ensure UI is in sync
 	readCurrentDefaultMimetypes();
@@ -553,9 +547,9 @@ void SelectDefaultApplication::onRemoveDefaultClicked()
 
 void SelectDefaultApplication::showHelp()
 {
-	QMessageBox *dialog = new QMessageBox(this);
-	dialog->setText(tr("<h3>Help about Select Default Application</h3>"));
-	dialog->setInformativeText(tr(
+	QMessageBox dialog(this);
+	dialog.setText(tr("<h3>Help about Select Default Application</h3>"));
+	dialog.setInformativeText(tr(
 		"<html><body>"
 		"<p><b>To use this program:</b>"
 		"<ul>"
@@ -571,17 +565,18 @@ void SelectDefaultApplication::showHelp()
 		"<p>The tool <code>xdg-open</code> uses these entries to determine which application handles a file type, reading from system locations like <code>/usr/share/applications/</code> and user config at <code>~/.config/mimeapps.list</code>.</p>"
 		"<p>This program parses these files to visualize current associations. When you apply changes, it writes to your <code>mimeapps.list</code>, ensuring your preferences take precedence.</p>"
 		"</body></html>"));
-	dialog->exec();
+	dialog.exec();
 }
 
 QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const QHash<QString, QString> &warnings,
 									 const QString &newApp)
 {
-	QDialog *dialog = new QDialog(this);
-	dialog->setWindowTitle(tr("Conflicting Associations Detected"));
-	dialog->setMinimumWidth(500);
+	Q_UNUSED(newApp);
+	QDialog dialog(this);
+	dialog.setWindowTitle(tr("Conflicting Associations Detected"));
+	dialog.setMinimumWidth(500);
 
-	QVBoxLayout *mainLayout = new QVBoxLayout(dialog);
+	QVBoxLayout *mainLayout = new QVBoxLayout(&dialog);
 
 	// Description label
 	QLabel *descLabel = new QLabel(tr("The following MIME types are already assigned to other applications.\n"
@@ -617,11 +612,11 @@ QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const Q
 	buttonLayout->addWidget(cancelButton);
 	mainLayout->addLayout(buttonLayout);
 
-	connect(applyButton, &QPushButton::clicked, dialog, &QDialog::accept);
-	connect(cancelButton, &QPushButton::clicked, dialog, &QDialog::reject);
+	connect(applyButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+	connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
 
 	QSet<QString> result;
-	if (dialog->exec() == QDialog::Accepted) {
+	if (dialog.exec() == QDialog::Accepted) {
 		// Collect checked MIME types
 		for (auto it = checkboxes.begin(); it != checkboxes.end(); ++it) {
 			if (it.value()->isChecked()) {
@@ -630,9 +625,9 @@ QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const Q
 		}
 	}
 
-	delete dialog;
 	return result;
 }
+
 
 bool SelectDefaultApplication::applicationHasAnyCorrectMimetype(const QString &appName)
 {

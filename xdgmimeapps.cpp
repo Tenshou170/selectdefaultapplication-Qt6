@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QMimeType>
 #include <QTextStream>
@@ -280,6 +281,8 @@ void XdgMimeApps::loadDesktopFile(const QString &filePath, bool verbose)
 	QString appName;
 	QString appIcon;
 	QStringList mimetypes;
+	bool noDisplay = false;
+	bool hidden = false;
 
 	QTextStream in(&file);
 	bool inDesktopEntry = false;
@@ -291,8 +294,6 @@ void XdgMimeApps::loadDesktopFile(const QString &filePath, bool verbose)
 
 		if (line.startsWith('[')) {
 			inDesktopEntry = (line == "[Desktop Entry]");
-			if (!inDesktopEntry && !appName.isEmpty())
-				break; // Done with Desktop Entry section
 			continue;
 		}
 
@@ -306,13 +307,22 @@ void XdgMimeApps::loadDesktopFile(const QString &filePath, bool verbose)
 		const QStringView key = QStringView(line).left(eqPos).trimmed();
 		const QStringView value = QStringView(line).mid(eqPos + 1).trimmed();
 
-		if (key == "Name") {
+		if (key == u"Name") {
 			appName = value.toString();
-		} else if (key == "MimeType") {
+		} else if (key == u"MimeType") {
 			mimetypes = value.toString().split(';', Qt::SkipEmptyParts);
-		} else if (key == "Icon") {
+		} else if (key == u"Icon") {
 			appIcon = value.toString();
+		} else if (key == u"NoDisplay") {
+			noDisplay = (value.compare(u"true", Qt::CaseInsensitive) == 0);
+		} else if (key == u"Hidden") {
+			hidden = (value.compare(u"true", Qt::CaseInsensitive) == 0);
 		}
+	}
+
+	// Skip desktop entries hidden from menus/applications
+	if (noDisplay || hidden) {
+		return;
 	}
 
 	if (appName.isEmpty()) {
@@ -376,15 +386,33 @@ void XdgMimeApps::setDefaults(const QString &appFile, const QSet<QString> &mimeT
 	if (mimeTypes.isEmpty()) {
 		return;
 	}
+	QHash<QString, QSet<QString>> fileToMimes;
+	fileToMimes[appFile] = mimeTypes;
+	setDefaultsBatch(fileToMimes);
+}
+
+void XdgMimeApps::setDefaultsBatch(const QHash<QString, QSet<QString>> &fileToMimes)
+{
+	if (fileToMimes.isEmpty()) {
+		return;
+	}
+
+	QSet<QString> allUpdatedMimes;
+	for (const QSet<QString> &mimes : fileToMimes.values()) {
+		allUpdatedMimes.unite(mimes);
+	}
+
+	if (allUpdatedMimes.isEmpty()) {
+		return;
+	}
 
 	const QString filePath =
 		QDir(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)).absoluteFilePath("mimeapps.list");
-	QFile file(filePath);
 
-	// Read in existing mimeapps.list, skipping the lines for the mimetypes we're updating
 	QList<QByteArray> existingContent;
 	QList<QByteArray> existingAssociations;
 
+	QFile file(filePath);
 	if (file.open(QIODevice::ReadOnly)) {
 		bool inCorrectGroup = false;
 		while (!file.atEnd()) {
@@ -414,36 +442,43 @@ void XdgMimeApps::setDefaults(const QString &appFile, const QSet<QString> &mimeT
 
 			const QString mimetype =
 				normalizeMimeType(QString::fromUtf8(line.split('=').first().trimmed()));
-			// If we aren't setting this mimetype, leave any entry
-			if (!mimeTypes.contains(mimetype)) {
+			// If we aren't setting this mimetype, leave any existing entry
+			if (!allUpdatedMimes.contains(mimetype)) {
 				existingAssociations.append(line);
-				continue;
 			}
 		}
 		file.close();
 	}
 
-	// Write the file
-	if (!file.open(QIODevice::WriteOnly)) {
-		qWarning() << "XdgMimeApps: Failed to write to" << filePath << file.errorString();
+	// Write atomically using QSaveFile
+	QSaveFile saveFile(filePath);
+	if (!saveFile.open(QIODevice::WriteOnly)) {
+		qWarning() << "XdgMimeApps: Failed to write to" << filePath << saveFile.errorString();
 		return;
 	}
 
 	for (const QByteArray &line : existingContent) {
-		file.write(line + '\n');
+		saveFile.write(line + '\n');
 	}
-	file.write("\n[Default Applications]\n");
+	saveFile.write("\n[Default Applications]\n");
 	for (const QByteArray &line : existingAssociations) {
-		file.write(line + '\n');
+		saveFile.write(line + '\n');
 	}
 
-	QStringList selectedMimetypes = mimeTypes.values();
-	selectedMimetypes.sort();
-	for (const QString &mimetype : selectedMimetypes) {
-		file.write(QString(mimetype + '=' + appFile + '\n').toUtf8());
-		qCDebug(sdaLog) << "XdgMimeApps: Writing setting:" << mimetype << "=" << appFile;
+	for (auto it = fileToMimes.begin(); it != fileToMimes.end(); ++it) {
+		const QString &appFile = it.key();
+		QStringList sortedMimes = it.value().values();
+		sortedMimes.sort();
+
+		for (const QString &mimetype : sortedMimes) {
+			saveFile.write(QString(mimetype + '=' + appFile + '\n').toUtf8());
+			qCDebug(sdaLog) << "XdgMimeApps: Writing setting:" << mimetype << "=" << appFile;
+		}
 	}
-	file.close();
+
+	if (!saveFile.commit()) {
+		qWarning() << "XdgMimeApps: Failed to commit save file to" << filePath;
+	}
 }
 
 void XdgMimeApps::removeDefaults(const QSet<QString> &mimeTypes)
@@ -488,24 +523,26 @@ void XdgMimeApps::removeDefaults(const QSet<QString> &mimeTypes)
 
 			const QString mimetype = normalizeMimeType(line.section('=', 0, 0).trimmed());
 			if (mimeTypes.contains(mimetype)) {
-				if (mimeTypes.contains(mimetype)) {
-					// Skip this line (remove it)
-					qCDebug(sdaLog) << "XdgMimeApps: Removing association for" << mimetype;
-					continue;
-				}
+				// Skip this line (remove it)
+				qCDebug(sdaLog) << "XdgMimeApps: Removing association for" << mimetype;
+				continue;
 			}
 			existingContent.append(rawLine);
 		}
 		file.close();
 	}
 
-	if (!file.open(QIODevice::WriteOnly)) {
-		qWarning() << "XdgMimeApps: Failed to write to" << filePath << file.errorString();
+	QSaveFile saveFile(filePath);
+	if (!saveFile.open(QIODevice::WriteOnly)) {
+		qWarning() << "XdgMimeApps: Failed to write to" << filePath << saveFile.errorString();
 		return;
 	}
 
 	for (const QByteArray &line : existingContent) {
-		file.write(line + '\n');
+		saveFile.write(line + '\n');
 	}
-	file.close();
+
+	if (!saveFile.commit()) {
+		qWarning() << "XdgMimeApps: Failed to commit save file to" << filePath;
+	}
 }

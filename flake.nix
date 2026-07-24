@@ -16,23 +16,72 @@
   };
 
   outputs = { self, nixpkgs, flake-utils, ... }:
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        pkgs = nixpkgs.legacyPackages.${system};
-      in
-      {
-        packages.default = pkgs.qt6.callPackage ./nix/package.nix { };
+    let
+      perSystem = flake-utils.lib.eachDefaultSystem (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          pkg = pkgs.qt6.callPackage ./nix/package.nix { };
+        in
+        {
+          packages = {
+            default = pkg;
+            sda-qt6 = pkg;
+            selectdefaultapplication-qt6 = pkg;
+          };
 
-        devShells.default = pkgs.mkShell {
-          inputsFrom = [ self.packages.${system}.default ];
-          buildInputs = [
-            pkgs.gdb
-            pkgs.clang-tools
-          ];
+          apps.default = flake-utils.lib.mkApp {
+            drv = pkg;
+            name = "sda-qt6";
+          };
 
-          shellHook = ''
-            echo "SelectDefaultApplication-Qt6 development environment"
-          '';
+          checks = {
+            default = pkg;
+          };
+
+          formatter = pkgs.nixfmt-rfc-style;
+
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ pkg ];
+            buildInputs = [
+              pkgs.gdb
+              pkgs.clang-tools
+              pkgs.ninja
+              pkgs.nixfmt-rfc-style
+            ];
+
+            shellHook = ''
+              echo "SelectDefaultApplication-Qt6 development environment"
+            '';
+          };
+        });
+    in
+    perSystem // {
+      overlays = {
+        default = final: prev: {
+          selectdefaultapplication-qt6 = final.qt6.callPackage ./nix/package.nix { };
+          sda-qt6 = final.selectdefaultapplication-qt6;
         };
-      });
+      };
+
+      homeManagerModules.default = { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.sda-qt6;
+        in
+        {
+          options.programs.sda-qt6 = {
+            enable = lib.mkEnableOption "Select Default Application (Qt6)";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+              description = "The sda-qt6 package to install.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            home.packages = [ cfg.package ];
+          };
+        };
+    };
 }
+
+
