@@ -281,7 +281,6 @@ void XdgMimeApps::loadDesktopFile(const QString &filePath, bool verbose)
 	QString appName;
 	QString appIcon;
 	QStringList mimetypes;
-	bool noDisplay = false;
 	bool hidden = false;
 
 	QTextStream in(&file);
@@ -313,15 +312,13 @@ void XdgMimeApps::loadDesktopFile(const QString &filePath, bool verbose)
 			mimetypes = value.toString().split(';', Qt::SkipEmptyParts);
 		} else if (key == u"Icon") {
 			appIcon = value.toString();
-		} else if (key == u"NoDisplay") {
-			noDisplay = (value.compare(u"true", Qt::CaseInsensitive) == 0);
 		} else if (key == u"Hidden") {
 			hidden = (value.compare(u"true", Qt::CaseInsensitive) == 0);
 		}
 	}
 
-	// Skip desktop entries hidden from menus/applications
-	if (noDisplay || hidden) {
+	// Skip hidden desktop entries  
+	if (hidden) {
 		return;
 	}
 
