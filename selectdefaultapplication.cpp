@@ -11,6 +11,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStandardPaths>
 #include <QTreeWidget>
 
@@ -575,6 +576,7 @@ QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const Q
 	QDialog dialog(this);
 	dialog.setWindowTitle(tr("Conflicting Associations Detected"));
 	dialog.setMinimumWidth(500);
+	dialog.setMinimumHeight(300);
 
 	QVBoxLayout *mainLayout = new QVBoxLayout(&dialog);
 
@@ -584,13 +586,21 @@ QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const Q
 	descLabel->setWordWrap(true);
 	mainLayout->addWidget(descLabel);
 
+	// Scrollable container for conflict checkboxes
+	QScrollArea *scrollArea = new QScrollArea(&dialog);
+	scrollArea->setWidgetResizable(true);
+	scrollArea->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+
+	QWidget *scrollContent = new QWidget(scrollArea);
+	QVBoxLayout *scrollLayout = new QVBoxLayout(scrollContent);
+
 	// Create checkboxes for each conflict
 	QHash<QString, QCheckBox *> checkboxes;
 	for (auto it = warnings.begin(); it != warnings.end(); ++it) {
 		const QString &mimetype = it.key();
 		const QString &currentApp = it.value();
 
-		QCheckBox *checkbox = new QCheckBox();
+		QCheckBox *checkbox = new QCheckBox(scrollContent);
 		checkbox->setChecked(true); // Default to overwrite
 
 		// Format: "application/x-msi (currently: Bottles)"
@@ -598,8 +608,12 @@ QSet<QString> SelectDefaultApplication::getGranularOverwriteConfirmation(const Q
 		checkbox->setText(labelText);
 
 		checkboxes[mimetype] = checkbox;
-		mainLayout->addWidget(checkbox);
+		scrollLayout->addWidget(checkbox);
 	}
+	scrollLayout->addStretch();
+
+	scrollArea->setWidget(scrollContent);
+	mainLayout->addWidget(scrollArea);
 
 	// Buttons
 	QHBoxLayout *buttonLayout = new QHBoxLayout();
